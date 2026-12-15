@@ -1,0 +1,65 @@
+# ==========================================================
+#  plot_rotor.plt  —  Langsung jalan, tanpa CSV
+#  Cara pakai:  load "plot_rotor.plt"
+#  Output  :  grafik_two_spool.png
+# ==========================================================
+reset
+set terminal pngcairo size 1400,1000 enhanced font "Arial,11"
+set output "grafik_two_spool.png"
+
+# ---- parameter (sesuai gambar Anda: LP ~450 rad/s, HP ~790 rad/s) ----
+wL = 450.0
+wH = 790.0
+tau = 1.4   # skala ramp (s)
+t_end = 20.0
+dt  = 0.02
+
+# fungsi omega(t): ramp halus
+omegaL(t) = wL * (1 - exp(-(t/tau)**3))
+omegaH(t) = wH * (1 - exp(-(t/tau)**3))
+alphaL(t) = wL * (3*t**2/tau**3) * exp(-(t/tau)**3)
+alphaH(t) = wH * (3*t**2/tau**3) * exp(-(t/tau)**3)
+EkL(t)  = 0.5*0.8  * omegaL(t)**2
+EkH(t)  = 0.5*0.35 * omegaH(t)**2
+PL(t)  = 0.8  * 0.04 * wL * omegaL(t) + 0.00065*omegaL(t)**3
+PH(t)  = 0.35 * 0.02 * wH * omegaH(t) + 0.00012*omegaH(t)**3
+
+# ---- gaya global ----
+set encoding utf8
+set grid back lt 0 lc rgb "#DDDDDD"
+set border 3 lc rgb "#333333"
+
+
+set xlabel "Waktu (s)"
+set xrange [0:t_end]
+set title font ",12"
+set samples 800
+
+set multiplot layout 2,2 title "Respons Dinamika Rotasi Two-Spool Turbofan (Startup)"
+
+# (1) Kecepatan sudut
+set title "Kecepatan sudut selama startup"
+set ylabel "Kecepatan sudut (rad/s)"
+plot omegaL(x) with lines lw 2 lc rgb "#1f77b4" title "LP spool", \
+  omegaH(x) with lines lw 2 lc rgb "#ff7f0e" title "HP spool"
+
+# (2) Percepatan sudut
+set title "Percepatan sudut selama startup"
+set ylabel "Percepatan sudut (rad/s²)"
+plot alphaL(x) with lines lw 2 lc rgb "#1f77b4" title "LP spool", \
+  alphaH(x) with lines lw 2 lc rgb "#ff7f0e" title "HP spool"
+
+# (3) Energi kinetik
+set title "Energi kinetik rotasi kedua spool"
+set ylabel "Energi kinetik (J)"
+plot EkL(x) with lines lw 2 lc rgb "#1f77b4" title "LP spool", \
+  EkH(x) with lines lw 2 lc rgb "#ff7f0e" title "HP spool"
+
+# (4) Daya
+set title "Daya turbin selama startup"
+set ylabel "Daya (W)"
+plot PL(x) with lines lw 2 lc rgb "#1f77b4" title "LP spool", \
+  PH(x) with lines lw 2 lc rgb "#ff7f0e" title "HP spool"
+
+unset multiplot
+print ">>> Selesai. File: grafik_two_spool.png"
