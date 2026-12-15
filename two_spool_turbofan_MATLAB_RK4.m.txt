@@ -1,0 +1,250 @@
+%% TWO-SPOOL TURBOFAN - MATLAB RK4 SIMULATION
+% Model reduced-order sesuai paper:
+% "Modeling and Simulation of the Rotational Dynamics of a Two-Spool
+% Turbofan Engine: Analysis from Startup to Steady State"
+%
+% Jalankan file ini langsung di MATLAB (Run / F5).
+% Output:
+%   1) Grafik kecepatan sudut (rad/s)
+%   2) Grafik kecepatan putaran (RPM)
+%   3) Grafik percepatan sudut 0-10 s
+%   4) Grafik torsi penggerak, beban, dan rugi mekanis
+%   5) Grafik energi kinetik rotasi dan daya
+%   6) Tabel ringkasan dan file CSV
+%
+% Catatan: ini model dinamika poros orde-reduksi, bukan model
+% termodinamika atau peta kompresor/turbin mesin nyata.
+
+clear; clc; close all;
+
+%% 1. PARAMETER SIMULASI (mengikuti Tabel I pada paper)
+p.I_LP       = 0.80;       % kg.m^2, inersia efektif LP
+p.I_HP       = 0.35;       % kg.m^2, inersia efektif HP
+p.tauMax_LP  = 320;        % N.m, torsi maksimum LP
+p.tauMax_HP  = 190;        % N.m, torsi maksimum HP
+p.omegaFree_LP = 600;      % rad/s, skala kecepatan bebas LP
+p.omegaFree_HP = 1100;     % rad/s, skala kecepatan bebas HP
+p.kLoad_LP   = 0.00065;    % N.m/(rad/s)^2
+p.kLoad_HP   = 0.00012;    % N.m/(rad/s)^2
+p.bLoss_LP   = 0.04;       % N.m/(rad/s)
+p.bLoss_HP   = 0.02;       % N.m/(rad/s)
+
+tRamp = 2.5;               % s, waktu ramp perintah startup
+tEnd  = 20;                % s, durasi simulasi
+dt    = 0.001;              % s, langkah integrasi RK4
+t     = (0:dt:tEnd)';
+N     = numel(t);
+
+%% 2. INISIALISASI VARIABEL
+omegaLP = zeros(N,1);       % rad/s
+omegaHP = zeros(N,1);       % rad/s
+alphaLP = zeros(N,1);       % rad/s^2
+alphaHP = zeros(N,1);       % rad/s^2
+
+tauT_LP = zeros(N,1);       % torsi turbin/penggerak, N.m
+tauT_HP = zeros(N,1);
+tauLoadLP = zeros(N,1);     % torsi beban, N.m
+tauLoadHP = zeros(N,1);
+tauLossLP = zeros(N,1);     % torsi rugi mekanis, N.m
+tauLossHP = zeros(N,1);
+
+%% 3. INTEGRASI NUMERIK RUNGE-KUTTA ORDE 4 (RK4)
+% Persamaan gerak:
+% I*d(omega)/dt = tauT - tauLoad - tauLoss
+%
+% tauT    = tauMax*u(t)*[1 - (omega/omegaFree)^2]
+% tauLoad = kLoad*omega^2
+% tauLoss = bLoss*omega
+%
+% Startup command:
+% u(t)=t/tRamp untuk 0 <= t < tRamp, dan u(t)=1 setelahnya.
+
+for n = 1:N-1
+    tn = t(n);
+
+    % LP spool
+    y = omegaLP(n);
+    k1 = spoolODE(tn,          y,             p.I_LP, p.tauMax_LP, p.omegaFree_LP, p.kLoad_LP, p.bLoss_LP, tRamp);
+    k2 = spoolODE(tn+dt/2,     y+dt*k1/2,     p.I_LP, p.tauMax_LP, p.omegaFree_LP, p.kLoad_LP, p.bLoss_LP, tRamp);
+    k3 = spoolODE(tn+dt/2,     y+dt*k2/2,     p.I_LP, p.tauMax_LP, p.omegaFree_LP, p.kLoad_LP, p.bLoss_LP, tRamp);
+    k4 = spoolODE(tn+dt,       y+dt*k3,       p.I_LP, p.tauMax_LP, p.omegaFree_LP, p.kLoad_LP, p.bLoss_LP, tRamp);
+    omegaLP(n+1) = max(0, y + dt*(k1+2*k2+2*k3+k4)/6);
+
+    % HP spool
+    y = omegaHP(n);
+    k1 = spoolODE(tn,          y,             p.I_HP, p.tauMax_HP, p.omegaFree_HP, p.kLoad_HP, p.bLoss_HP, tRamp);
+    k2 = spoolODE(tn+dt/2,     y+dt*k1/2,     p.I_HP, p.tauMax_HP, p.omegaFree_HP, p.kLoad_HP, p.bLoss_HP, tRamp);
+    k3 = spoolODE(tn+dt/2,     y+dt*k2/2,     p.I_HP, p.tauMax_HP, p.omegaFree_HP, p.kLoad_HP, p.bLoss_HP, tRamp);
+    k4 = spoolODE(tn+dt,       y+dt*k3,       p.I_HP, p.tauMax_HP, p.omegaFree_HP, p.kLoad_HP, p.bLoss_HP, tRamp);
+    omegaHP(n+1) = max(0, y + dt*(k1+2*k2+2*k3+k4)/6);
+end
+
+%% 4. HITUNG PERCEPATAN DAN KOMPONEN TORSI
+u = min(t/tRamp,1);
+tauT_LP = p.tauMax_LP .* u .* max(0,1-(omegaLP./p.omegaFree_LP).^2);
+tauT_HP = p.tauMax_HP .* u .* max(0,1-(omegaHP./p.omegaFree_HP).^2);
+
+tauLoadLP = p.kLoad_LP .* omegaLP.^2;
+tauLoadHP = p.kLoad_HP .* omegaHP.^2;
+tauLossLP = p.bLoss_LP .* omegaLP;
+tauLossHP = p.bLoss_HP .* omegaHP;
+
+alphaLP = (tauT_LP - tauLoadLP - tauLossLP)/p.I_LP;
+alphaHP = (tauT_HP - tauLoadHP - tauLossHP)/p.I_HP;
+
+rpmLP = omegaLP*60/(2*pi);
+rpmHP = omegaHP*60/(2*pi);
+
+energyLP = 0.5*p.I_LP.*omegaLP.^2;
+energyHP = 0.5*p.I_HP.*omegaHP.^2;
+powerLP = tauT_LP.*omegaLP;
+powerHP = tauT_HP.*omegaHP;
+
+%% 5. METRIK PERFORMA
+finalLP = omegaLP(end);
+finalHP = omegaHP(end);
+target95LP = 0.95*finalLP;
+target95HP = 0.95*finalHP;
+idx95LP = find(omegaLP >= target95LP,1,'first');
+idx95HP = find(omegaHP >= target95HP,1,'first');
+t95LP = t(idx95LP);
+t95HP = t(idx95HP);
+
+[maxAlphaLP, idxAlphaLP] = max(alphaLP);
+[maxAlphaHP, idxAlphaHP] = max(alphaHP);
+
+% Steady state berdasarkan |alpha| < 0.01 rad/s^2
+idxSSLP = find(abs(alphaLP)<0.01,1,'first');
+idxSSHP = find(abs(alphaHP)<0.01,1,'first');
+if isempty(idxSSLP), tSSLP = NaN; else, tSSLP=t(idxSSLP); end
+if isempty(idxSSHP), tSSHP = NaN; else, tSSHP=t(idxSSHP); end
+
+%% 6. TAMPILKAN RINGKASAN DI COMMAND WINDOW
+fprintf('\n============================================================\n');
+fprintf(' TWO-SPOOL TURBOFAN - HASIL SIMULASI MATLAB RK4\n');
+fprintf('============================================================\n');
+fprintf('LP final speed       : %.6f rad/s (%0.2f RPM)\n',finalLP,rpmLP(end));
+fprintf('HP final speed       : %.6f rad/s (%0.2f RPM)\n',finalHP,rpmHP(end));
+fprintf('LP time to 95%%       : %.3f s\n',t95LP);
+fprintf('HP time to 95%%       : %.3f s\n',t95HP);
+fprintf('LP max acceleration  : %.3f rad/s^2 at t = %.3f s\n',maxAlphaLP,t(idxAlphaLP));
+fprintf('HP max acceleration  : %.3f rad/s^2 at t = %.3f s\n',maxAlphaHP,t(idxAlphaHP));
+fprintf('LP |alpha| < 0.01    : %.3f s\n',tSSLP);
+fprintf('HP |alpha| < 0.01    : %.3f s\n',tSSHP);
+fprintf('============================================================\n\n');
+
+Summary = table( ...
+    ["LP";"HP"], ...
+    [p.I_LP;p.I_HP], ...
+    [finalLP;finalHP], ...
+    [rpmLP(end);rpmHP(end)], ...
+    [t95LP;t95HP], ...
+    [maxAlphaLP;maxAlphaHP], ...
+    [t(idxAlphaLP);t(idxAlphaHP)], ...
+    [tSSLP;tSSHP], ...
+    'VariableNames',{'Spool','Inertia_kg_m2','FinalSpeed_rad_s', ...
+    'FinalSpeed_RPM','Time95_s','MaxAcceleration_rad_s2', ...
+    'TimeAtMaxAcceleration_s','SteadyStateTime_s'});
+disp(Summary);
+writetable(Summary,'turbofan_summary.csv');
+
+%% 7. GRAFIK 1 - RESPONS KECEPATAN SUDUT
+figure('Name','Fig 1 - Angular Speed','Color','w');
+plot(t,omegaLP,'b','LineWidth',2); hold on;
+plot(t,omegaHP,'r','LineWidth',2);
+xline(tRamp,'k--','End of startup ramp','LineWidth',1.2);
+grid on; box on;
+xlabel('Time (s)'); ylabel('Angular speed (rad/s)');
+title('Startup Speed Response of LP and HP Spools');
+legend('LP spool','HP spool','Location','southeast');
+set(gca,'FontSize',11);
+
+%% 8. GRAFIK 2 - RESPONS RPM
+figure('Name','Rotational Speed RPM','Color','w');
+plot(t,rpmLP,'b','LineWidth',2); hold on;
+plot(t,rpmHP,'r','LineWidth',2);
+xline(tRamp,'k--','End of startup ramp','LineWidth',1.2);
+grid on; box on;
+xlabel('Time (s)'); ylabel('Rotational speed (RPM)');
+title('Rotational Speed of Two-Spool Turbofan');
+legend('LP spool','HP spool','Location','southeast');
+set(gca,'FontSize',11);
+
+%% 9. GRAFIK 3 - PERCEPATAN SUDUT PADA 10 DETIK PERTAMA
+figure('Name','Fig 2 - Angular Acceleration','Color','w');
+mask10 = t<=10;
+plot(t(mask10),alphaLP(mask10),'b','LineWidth',1.8); hold on;
+plot(t(mask10),alphaHP(mask10),'r','LineWidth',1.8);
+grid on; box on;
+xlabel('Time (s)'); ylabel('Angular acceleration (rad/s^2)');
+title('Angular Acceleration During the First 10 Seconds');
+legend('LP spool','HP spool','Location','northeast');
+set(gca,'FontSize',11);
+
+%% 10. GRAFIK 4 - PERBANDINGAN TORSI
+figure('Name','Torque Components','Color','w');
+subplot(2,1,1);
+plot(t,tauT_LP,'k','LineWidth',1.8); hold on;
+plot(t,tauLoadLP,'b--','LineWidth',1.8);
+plot(t,tauLossLP,'r:','LineWidth',1.8);
+grid on; box on;
+xlabel('Time (s)'); ylabel('Torque (N m)');
+title('LP Spool Torque Components');
+legend('Driving torque','Load torque','Mechanical loss','Location','best');
+
+subplot(2,1,2);
+plot(t,tauT_HP,'k','LineWidth',1.8); hold on;
+plot(t,tauLoadHP,'b--','LineWidth',1.8);
+plot(t,tauLossHP,'r:','LineWidth',1.8);
+grid on; box on;
+xlabel('Time (s)'); ylabel('Torque (N m)');
+title('HP Spool Torque Components');
+legend('Driving torque','Load torque','Mechanical loss','Location','best');
+
+%% 11. GRAFIK 5 - ENERGI KINETIK ROTASI
+figure('Name','Rotational Kinetic Energy','Color','w');
+plot(t,energyLP,'b','LineWidth',2); hold on;
+plot(t,energyHP,'r','LineWidth',2);
+grid on; box on;
+xlabel('Time (s)'); ylabel('Rotational kinetic energy (J)');
+title('Rotational Kinetic Energy of LP and HP Spools');
+legend('LP spool','HP spool','Location','northwest');
+
+%% 12. GRAFIK 6 - DAYA PENGGERAK
+figure('Name','Driving Power','Color','w');
+plot(t,powerLP/1000,'b','LineWidth',2); hold on;
+plot(t,powerHP/1000,'r','LineWidth',2);
+grid on; box on;
+xlabel('Time (s)'); ylabel('Driving power (kW)');
+title('Turbine Driving Power of LP and HP Spools');
+legend('LP spool','HP spool','Location','best');
+
+%% 13. EKSPOR SELURUH DATA KE CSV
+Results = table(t,u,omegaLP,omegaHP,rpmLP,rpmHP,alphaLP,alphaHP, ...
+    tauT_LP,tauT_HP,tauLoadLP,tauLoadHP,tauLossLP,tauLossHP, ...
+    energyLP,energyHP,powerLP,powerHP, ...
+    'VariableNames',{'Time_s','StartupCommand','OmegaLP_rad_s', ...
+    'OmegaHP_rad_s','RPMLP','RPMHP','AlphaLP_rad_s2','AlphaHP_rad_s2', ...
+    'DrivingTorqueLP_Nm','DrivingTorqueHP_Nm','LoadTorqueLP_Nm', ...
+    'LoadTorqueHP_Nm','LossTorqueLP_Nm','LossTorqueHP_Nm', ...
+    'EnergyLP_J','EnergyHP_J','PowerLP_W','PowerHP_W'});
+writetable(Results,'turbofan_simulation_results.csv');
+
+fprintf('File berhasil dibuat:\n');
+fprintf(' - turbofan_summary.csv\n');
+fprintf(' - turbofan_simulation_results.csv\n');
+fprintf('Selesai. Semua grafik telah ditampilkan.\n');
+
+%% FUNGSI MODEL DINAMIKA POROS
+function domega = spoolODE(time,omega,I,tauMax,omegaFree,kLoad,bLoss,tRamp)
+    % Perintah startup naik linier selama tRamp, kemudian konstan 1.
+    u = min(max(time/tRamp,0),1);
+
+    % Torsi penggerak, torsi beban kuadratik, dan rugi mekanis linier.
+    tauT = tauMax*u*max(0,1-(omega/omegaFree)^2);
+    tauLoad = kLoad*omega^2;
+    tauLoss = bLoss*omega;
+
+    % Hukum II Newton untuk rotasi.
+    domega = (tauT-tauLoad-tauLoss)/I;
+end
